@@ -1,5 +1,6 @@
-# Blueprint do Render para o Envios Flash (sistema de balcão do Envios Flash).
-# O banco SQLite, a chave de criptografia e os backups ficam no disco persistente /var/data.
+# Blueprint do Render para o Envios Flash.
+# O disco /var/data e as variaveis de ambiente foram mantidos de proposito: o projeto foi zerado,
+# mas os dados que ja estao no Render (banco, chave e backups) continuam la, intactos.
 services:
   - type: web
     name: envios-flash-sistema
@@ -7,11 +8,8 @@ services:
     plan: starter
     region: virginia
     buildCommand: pip install -r requirements.txt
-    # Gera a chave de criptografia no disco na primeira subida; depois so reaproveita.
-    startCommand: >-
-      python -c "import os; from cryptography.fernet import Fernet; p=os.environ['CHAVE_SEGREDOS_PATH']; os.path.exists(p) or open(p,'wb').write(Fernet.generate_key())"
-      && gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --preload --timeout 120
-    healthCheckPath: /login
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /
     disk:
       name: dados
       mountPath: /var/data
