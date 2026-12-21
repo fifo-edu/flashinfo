@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Pix InfinitePay — Envio #{{cotacao.id}}{% endblock %}
+{% block body %}
+<div class="panel mb-4 text-center" style="max-width:480px;margin:auto">
+  <div class="panel-title">Pix InfinitePay — Envio #{{cotacao.id}}</div>
+  <div class="fs-3 fw-bold mb-2">{{ (pagamento.valor_centavos / 100)|brl }}</div>
+  {% if pagamento.status == 'Pago' %}
+    <div class="alert alert-success" id="ip-status">Pagamento recebido{% if pagamento.confirmado_por %} ({{pagamento.confirmado_por}}){% endif %}.</div>
+  {% else %}
+    <p class="text-muted mb-2">Peça ao cliente para ler o QR Code com a câmera do celular e escolher <strong>Pix</strong>.</p>
+    <div class="d-inline-block bg-white p-2 border rounded">{{ qr|safe }}</div>
+    <div class="alert alert-warning mt-3" id="ip-status">Aguardando pagamento…</div>
+    <form method="post" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <button class="btn btn-outline-success" name="acao" value="confirmar">Já conferi no app InfinitePay: confirmar recebimento</button></form>
+  {% endif %}
+  <div class="d-flex gap-2 justify-content-center mt-3">
+    <a class="btn btn-outline-dark" href="{{ url_for('index') }}">Voltar ao balcão</a>
+    <a class="btn btn-brand" target="_blank" href="{{ url_for('recibo', cotacao_id=cotacao.id) }}">Emitir recibo</a>
+  </div>
+</div>
+{% if pagamento.status != 'Pago' %}
+<script>
+setInterval(async()=>{try{const r=await fetch("{{ url_for('infinitepay_pix_status', cotacao_id=cotacao.id) }}");const d=await r.json();if(d.status==='Pago')location.reload();}catch(e){}},4000);
+</script>
+{% endif %}
+{% endblock %}

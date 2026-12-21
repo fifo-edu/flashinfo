@@ -1,0 +1,31 @@
+{% extends 'base.html' %}{% from '_relatorio_impresso.html' import cabecalho, assinaturas with context %}{% block body %}
+{% set meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
+{% set mensal = visao == 'mes' %}
+{{ cabecalho('Resultado mensal' if mensal else 'Resultado anual', (meses[periodo[5:]|int - 1] ~ ' de ' ~ periodo[:4]) if mensal else 'Ano ' ~ periodo) }}
+<div class="page-heading"><div><h1>Resultado {{'mensal' if mensal else 'anual'}}</h1><p>{% if mensal %}Uma linha por dia do mês{% else %}Uma linha por mês, com o acumulado do mês{% endif %}: cobrado pela tabela à vista, pago pelo contrato e lucro lançado no Livro Caixa.</p></div></div>
+<form method="get" class="panel mb-4 row g-3 align-items-end"><input type="hidden" name="visao" value="{{visao}}">
+<div class="col-md-3"><label class="form-label">Visão</label><div class="d-flex gap-1"><a class="btn flex-fill" href="{{url_for('resultado')}}">Dia</a><a class="btn flex-fill" href="{{url_for('resultado', visao='mes')}}">Mês</a><a class="btn flex-fill" href="{{url_for('resultado', visao='ano')}}">Ano</a></div></div>
+<div class="col-md-3">{% if mensal %}<label class="form-label">Mês</label><input type="month" name="mes" value="{{periodo}}" class="form-control" required>{% else %}<label class="form-label">Ano</label><input type="number" name="ano" value="{{periodo}}" min="2020" max="2100" class="form-control" required>{% endif %}</div>
+<div class="col-md-3 d-flex gap-1"><button class="btn btn-brand flex-fill">Consultar</button><button type="button" class="btn flex-fill" onclick="window.print()">Imprimir</button></div></form>
+<div class="report-grid mb-4"><div><span>Postagens</span><strong>{{totais.postagens}}</strong></div><div><span>Cobrado · tabela à vista</span><strong>{{totais.cobrado|brl}}</strong></div><div><span>Pago · contrato</span><strong>{{totais.pago|brl}}</strong></div><div class="net"><span>Lucro {{'do mês' if mensal else 'do ano'}}</span><strong>{{totais.lucro|brl}}</strong></div></div>
+<div class="panel"><div class="table-responsive"><table class="table align-middle rel-tabela"><thead><tr><th>{{'Dia' if mensal else 'Mês'}}</th><th>Postagens</th><th>Cobrado</th><th>Pago</th><th>Lucro</th><th>Ticket médio</th><th>% do lucro</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{% if mensal %}<a href="{{url_for('resultado', data=r.periodo)}}">{{r.periodo|data_br}}</a>{% else %}<a href="{{url_for('resultado', visao='mes', mes=r.periodo)}}">{{meses[r.periodo[5:]|int - 1]}}</a>{% endif %}</td><td>{{r.postagens}}</td><td>{{r.cobrado|brl}}</td><td class="text-danger">{{r.pago|brl}}</td><td class="fw-bold {% if r.lucro >= 0 %}text-success{% else %}text-danger{% endif %}">{{r.lucro|brl}}</td><td>{{(r.cobrado / r.postagens)|brl}}</td><td>{{'%.1f'|format(r.lucro / totais.lucro * 100 if totais.lucro else 0)|replace('.', ',')}}%</td></tr>
+{% else %}<tr><td colspan="7" class="text-center text-muted py-5">Nenhuma postagem neste período.</td></tr>{% endfor %}
+{% if rows %}<tr class="rel-total"><td>Total</td><td>{{totais.postagens}}</td><td>{{totais.cobrado|brl}}</td><td>{{totais.pago|brl}}</td><td>{{totais.lucro|brl}}</td><td>{{(totais.cobrado / totais.postagens)|brl}}</td><td>100,0%</td></tr>{% endif %}
+</tbody></table></div></div>
+{% if projecao %}
+<div class="panel mt-4 rel-bloco"><h3 class="rel-subtitulo">Resultado líquido projetado</h3>
+<p class="text-muted small mb-2">A nota ao cliente é de intermediação de negócios no Simples Nacional: a receita tributada é o lucro da intermediação. Fator R {{'%.1f'|format(projecao.simples.fator_r*100)|replace('.',',')}}% → Anexo {{projecao.simples.anexo}}, alíquota nominal {{'%.2f'|format(projecao.simples.nominal*100)|replace('.',',')}}% e efetiva {{'%.2f'|format(projecao.simples.efetiva*100)|replace('.',',')}}% (receita de 12 meses: {{projecao.simples.rbt12|brl}}).</p>
+<div class="table-responsive"><table class="table align-middle rel-tabela"><thead><tr><th>Mês</th><th>Lucro bruto</th><th>Simples (DAS)</th><th>Despesas</th><th>Resultado líquido</th></tr></thead><tbody>
+{% for l in projecao.linhas %}<tr><td>{{meses[l.periodo[5:]|int - 1]}}</td><td>{{l.lucro|brl}}</td><td class="text-danger">{{l.imposto|brl}}</td><td class="text-danger">{{l.despesas|brl}}</td><td class="fw-bold {% if l.liquido >= 0 %}text-success{% else %}text-danger{% endif %}">{{l.liquido|brl}}</td></tr>{% endfor %}
+<tr class="rel-total"><td>Total</td><td>{{projecao.totais.lucro|brl}}</td><td>{{projecao.totais.imposto|brl}}</td><td>{{projecao.totais.despesas|brl}}</td><td>{{projecao.totais.liquido|brl}}</td></tr>
+</tbody></table></div>
+<h3 class="rel-subtitulo mt-3">Despesas mensais projetadas</h3>
+<form id="form-despesas" method="post" action="{{url_for('salvar_despesas_projetadas')}}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="ano" value="{{periodo}}"></form>
+<table class="table align-middle rel-tabela"><thead><tr><th>Despesa</th><th>Por mês</th><th>No período</th></tr></thead><tbody>
+{% for d in projecao.despesas %}<tr><td>{{d.nome}}{% if d.folha %} <small class="text-muted">(folha, entra no Fator R)</small>{% endif %}</td><td><span class="print-only">{{d.valor|brl}}</span><input type="number" step="0.01" min="0" name="{{d.chave}}" value="{{'%.2f'|format(d.valor)}}" form="form-despesas" class="form-control form-control-sm no-print" style="max-width:140px"></td><td>{{(d.valor * projecao.linhas|length)|brl}}</td></tr>{% endfor %}
+<tr class="rel-total"><td>Total</td><td>{{projecao.mensal|brl}}</td><td>{{projecao.totais.despesas|brl}}</td></tr>
+</tbody></table>{% if usuario_atual.perfil in ['Master','Administrador'] %}<button form="form-despesas" class="btn btn-brand no-print">Salvar despesas</button>{% endif %}</div>
+{% endif %}
+{{ assinaturas('', emitido_em) }}
+{% endblock %}

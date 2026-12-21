@@ -1,0 +1,53 @@
+{% extends 'base.html' %}{% block body %}
+{% set base = url_for('fin_contas_pagar' if pagina=='pagar' else 'fin_contas_receber') %}
+{% set voltar = request.full_path %}
+<div class="page-heading"><div><h1>{{ titulo }}</h1><p>{% if visao=='aberto' %}{{ 'Contas a pagar' if tipo=='Despesa' else 'Contas a receber' }} em aberto. As notas trazidas da Sefaz entram aqui sozinhas; a baixa leva o valor para o realizado do Fluxo de Caixa.{% else %}{{ 'Pagamentos' if tipo=='Despesa' else 'Recebimentos' }} baixados.{% endif %}</p></div>
+<div class="btn-group"><a class="btn {{ 'btn-brand' if visao=='aberto' else 'btn-outline-secondary' }}" href="{{ base }}">{{ titulo_aberto }}</a><a class="btn {{ 'btn-brand' if visao=='baixadas' else 'btn-outline-secondary' }}" href="{{ base }}?visao=baixadas">{{ titulo_baixado }}</a></div></div>
+
+<div class="row g-4 mb-4">
+<div class="col-xl-5"><div class="panel h-100"><div class="panel-title">{% if editar %}Alterar lançamento #{{ editar.id }}{% else %}Novo lançamento{% endif %}</div>
+{% set e = editar %}
+<form method="post" action="{{ url_for('fin_lancamento_editar', tid=e.id) if e else url_for('fin_lancamento_novo') }}" class="row g-2">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="voltar" value="{{ base }}{% if visao=='baixadas' %}?visao=baixadas{% endif %}"><input type="hidden" name="type" value="{{ tipo }}">
+<div class="col-md-8"><label class="form-label">{{ quem }}</label><input name="party_name" class="form-control" required value="{{ e.party_name if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">CNPJ/CPF</label><input name="tax_id" class="form-control documento-br" value="{{ e.tax_id if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Valor (R$)</label><input name="amount" type="number" step="0.01" min="0.01" class="form-control" required value="{{ '%.2f'|format(e.amount) if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">{{ 'Data da baixa' if e and e.status=='Efetivado' else 'Vencimento' }}</label><input name="due_date" type="date" class="form-control" required value="{{ e.due_date if e else hoje }}"></div>
+<div class="col-md-4"><label class="form-label">Emissão</label><input name="issue_date" type="date" class="form-control" value="{{ e.issue_date if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Nº do documento</label><input name="document_no" class="form-control" value="{{ e.document_no if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Classificação</label><input name="classification" class="form-control" value="{{ e.classification if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Categoria</label><input name="category" class="form-control" value="{{ e.category if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Sub categoria</label><input name="sub_category" class="form-control" value="{{ e.sub_category if e else '' }}"></div>
+<div class="col-md-4"><label class="form-label">Canal</label><select name="channel_id" class="form-select"><option value="">—</option>{% for c in canais %}<option value="{{ c.id }}" {% if e and e.channel_id==c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label">Status</label><select name="status" class="form-select">{% for s in status_opcoes %}<option {% if (e and e.status==s) or (not e and s=='Aguardando Pagamento') %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+<div class="col-md-6"><label class="form-label">Forma de pagamento</label><input name="payment_method" class="form-control" value="{{ e.payment_method if e else '' }}"></div>
+<div class="col-md-6"><label class="form-label">Observações</label><input name="notes" class="form-control" value="{{ e.notes if e else '' }}"></div>
+<div class="col-12 d-flex gap-2"><button class="btn btn-brand">{{ 'Salvar alterações' if e else 'Salvar lançamento' }}</button>{% if e %}<a class="btn btn-outline-secondary" href="{{ base }}{% if visao=='baixadas' %}?visao=baixadas{% endif %}">Cancelar</a>{% endif %}</div>
+</form></div></div>
+
+<div class="col-xl-7"><div class="panel h-100"><div class="panel-title">Consulta por período</div>
+<form method="get" class="row g-2 align-items-end">{% if visao=='baixadas' %}<input type="hidden" name="visao" value="baixadas">{% endif %}
+<div class="col-md-3"><label class="form-label">Data inicial</label><input type="date" name="de" value="{{ de }}" class="form-control"></div>
+<div class="col-md-3"><label class="form-label">Data final</label><input type="date" name="ate" value="{{ ate }}" class="form-control"></div>
+<div class="col-md-4"><label class="form-label">Buscar</label><input name="busca" value="{{ busca }}" class="form-control" placeholder="{{ quem }}, nº, CNPJ, categoria"></div>
+<div class="col-md-2 d-grid"><button class="btn btn-brand">Consultar</button></div></form>
+<div class="summary-box"><div><span>{{ rows|length }} lançamento(s)</span><strong>{{ total|brl }}</strong></div>{% if visao=='aberto' %}<div><span>Vencidos</span><strong {% if vencidas %}style="color:#b42318"{% endif %}>{{ vencidas }}</strong></div>{% endif %}</div>
+</div></div>
+</div>
+
+<div class="panel"><div class="table-responsive"><table class="table align-middle">
+<thead><tr><th>{{ 'Vencimento' if visao=='aberto' else 'Baixa' }}</th><th>{{ quem }}</th><th>Nº</th><th>Categoria</th><th>Canal</th><th>Status</th><th class="text-end">Valor</th><th></th></tr></thead>
+<tbody>{% for r in rows %}<tr>
+<td {% if visao=='aberto' and r.due_date < hoje %}class="text-danger fw-bold"{% endif %}>{{ r.due_date|data_br }}</td>
+<td><strong>{{ r.party_name }}</strong>{% if r.tax_id %}<br><small class="text-muted">{{ r.tax_id }}</small>{% endif %}{% if r.notes %}<br><small class="text-muted">{{ r.notes }}</small>{% endif %}</td>
+<td>{{ r.document_no or '—' }}</td><td>{{ r.category or '—' }}{% if r.source %}<br><small class="text-muted">{{ r.source }}</small>{% endif %}</td>
+<td>{{ nomes_canais.get(r.channel_id, '—') }}</td><td><span class="badge {{ 'text-bg-success' if r.status=='Efetivado' else ('text-bg-secondary' if r.status=='Previsto' else 'text-bg-warning') }}">{{ r.status }}</span></td>
+<td class="text-end fw-bold text-nowrap">{{ r.amount|brl }}</td>
+<td class="text-nowrap">
+{% if visao=='aberto' %}<form method="post" action="{{ url_for('fin_lancamento_baixar', tid=r.id) }}" class="d-inline-flex gap-1 align-items-center"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="voltar" value="{{ voltar }}"><input type="date" name="data" value="{{ hoje }}" class="form-control form-control-sm" style="min-height:31px;width:140px"><select name="channel_id" class="form-select form-select-sm" style="min-height:31px;width:130px"><option value="">Canal…</option>{% for c in canais %}<option value="{{ c.id }}" {% if r.channel_id==c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select><button class="btn btn-sm btn-success">Baixar</button></form>
+{% else %}<form method="post" action="{{ url_for('fin_lancamento_estornar', tid=r.id) }}" class="d-inline" onsubmit="return confirm('Estornar a baixa deste lançamento?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="voltar" value="{{ voltar }}"><button class="btn btn-sm btn-outline-secondary">Estornar</button></form>{% endif %}
+<a class="btn btn-sm btn-outline-primary" href="{{ base }}?{% if visao=='baixadas' %}visao=baixadas&{% endif %}editar={{ r.id }}">Alterar</a>
+<form method="post" action="{{ url_for('fin_lancamento_excluir', tid=r.id) }}" class="d-inline" onsubmit="return confirm('Excluir este lançamento? A exclusão fica registrada no Log.')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="voltar" value="{{ voltar }}"><button class="btn btn-sm btn-outline-danger">Excluir</button></form>
+</td></tr>{% else %}<tr><td colspan="8" class="text-center text-muted py-4">Nenhum lançamento.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% endblock %}
