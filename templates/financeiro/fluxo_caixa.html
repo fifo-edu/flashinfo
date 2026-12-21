@@ -1,0 +1,40 @@
+{% extends 'base.html' %}{% block body %}
+<div class="page-heading"><div><h1>Fluxo de Caixa</h1><p>Entradas, saídas e saldo final mostram só o realizado (baixado). O previsto em aberto aparece à parte e soma no saldo projetado.</p></div></div>
+
+<div class="row g-4 mb-4">
+<div class="col-xl-7"><div class="panel h-100"><div class="panel-title">Consulta por período</div>
+<form method="get" class="row g-2 align-items-end">
+<div class="col-md-4"><label class="form-label">Data inicial</label><input type="date" name="de" value="{{ de }}" class="form-control"></div>
+<div class="col-md-4"><label class="form-label">Data final</label><input type="date" name="ate" value="{{ ate }}" class="form-control"></div>
+<div class="col-md-2 d-grid"><button class="btn btn-brand">Consultar</button></div><div class="col-md-2 d-grid"><a class="btn btn-outline-secondary" href="{{ url_for('fin_fluxo_caixa') }}">Limpar</a></div></form>
+<div class="summary-box fin-resumo" style="grid-template-columns:repeat(4,1fr)"><style>.fin-resumo strong{font-size:1.2rem!important;white-space:nowrap}</style><div><span>Saldo inicial</span><strong style="color:var(--text)">{{ abertura|brl }}</strong></div><div><span>Entradas</span><strong>{{ entradas|brl }}</strong></div><div><span>Saídas</span><strong style="color:#b42318">{{ saidas|brl }}</strong></div><div><span>Saldo final</span><strong style="color:var(--text)">{{ saldo_final|brl }}</strong></div></div>
+</div></div>
+<div class="col-xl-5"><div class="panel h-100"><div class="panel-title">Canais financeiros e saldo inicial</div>
+<table class="table table-sm align-middle"><thead><tr><th>Canal</th><th>Saldo inicial</th><th>Ativo</th><th></th></tr></thead><tbody>
+{% for c in canais %}<tr>
+<td>{{ c.name }}</td><td><input form="canal{{ c.id }}" name="opening_balance" type="number" step="0.01" value="{{ '%.2f'|format(c.opening_balance) }}" class="form-control form-control-sm" style="min-height:31px"></td>
+<td><select form="canal{{ c.id }}" name="active" class="form-select form-select-sm" style="min-height:31px"><option value="1" {% if c.active %}selected{% endif %}>Sim</option><option value="0" {% if not c.active %}selected{% endif %}>Não</option></select></td>
+<td><form id="canal{{ c.id }}" method="post" action="{{ url_for('fin_canais') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="id" value="{{ c.id }}"><button class="btn btn-sm btn-outline-primary">Salvar</button></form></td></tr>{% else %}<tr><td colspan="4" class="text-muted">Nenhum canal cadastrado.</td></tr>{% endfor %}
+</tbody></table>
+<form method="post" action="{{ url_for('fin_canais') }}" class="row g-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+<div class="col-6"><input name="name" class="form-control" placeholder="Novo canal (banco, caixa...)" required></div><div class="col-4"><input name="opening_balance" type="number" step="0.01" class="form-control" placeholder="Saldo inicial"></div><div class="col-2 d-grid"><button class="btn btn-brand">+</button></div></form>
+</div></div>
+</div>
+
+<div class="panel mb-4"><div class="panel-title">Fluxo de Caixa Semanal (sábado a sexta)</div><div class="table-responsive"><table class="table align-middle">
+<thead><tr><th>Semana</th><th>Período</th><th class="text-end">Saldo inicial</th><th class="text-end">Entradas</th><th class="text-end">Saídas</th><th class="text-end">Resultado da semana</th><th class="text-end">Saldo final</th><th class="text-end">Previsto a receber</th><th class="text-end">Previsto a pagar</th><th class="text-end">Saldo projetado</th></tr></thead>
+<tbody>{% for w in semanas %}<tr>
+<td><a href="#" onclick="document.getElementById('sem{{ loop.index }}').hidden=!document.getElementById('sem{{ loop.index }}').hidden;return false">▸ {{ w.numero }}</a></td>
+<td>{{ w.inicio.isoformat()|data_br }} a {{ w.fim.isoformat()|data_br }}</td><td class="text-end">{{ w.saldo_inicial|brl }}</td><td class="text-end">{{ w.entradas|brl }}</td><td class="text-end text-nowrap">{{ w.saidas|brl }}</td><td class="text-end">{{ w.resultado|brl }}</td><td class="text-end fw-bold">{{ w.saldo_final|brl }}</td><td class="text-end">{{ w.prev_entradas|brl }}</td><td class="text-end">{{ w.prev_saidas|brl }}</td><td class="text-end">{{ w.saldo_projetado|brl }}</td></tr>
+<tr id="sem{{ loop.index }}" hidden><td colspan="10">{% for t in w.itens %}<div class="small py-1 border-bottom"><b>{{ t.due_date|data_br }}</b> — {{ t.type }}{% if t.status!='Efetivado' %} (previsto: {{ t.status }}){% endif %} — {{ t.party_name }} — {{ t.amount|brl }}</div>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="10" class="text-center text-muted py-4">Sem lançamentos no período.</td></tr>{% endfor %}</tbody></table></div></div>
+
+<div class="panel"><div class="panel-title">Lançamentos do período</div><div class="table-responsive"><table class="table align-middle">
+<thead><tr><th>Data</th><th>Tipo</th><th>Fornecedor / Cliente</th><th>Categoria</th><th>Canal</th><th>Status</th><th class="text-end">Valor</th><th class="text-end">Saldo</th></tr></thead>
+<tbody>{% for t in rows %}<tr><td>{{ t.due_date|data_br }}</td><td>{{ t.type }}</td><td>{{ t.party_name }}</td><td>{{ t.category or '—' }}</td><td>{{ t.canal or '—' }}</td>
+<td><span class="badge {{ 'text-bg-success' if t.status=='Efetivado' else 'text-bg-warning' }}">{{ t.status }}</span></td>
+<td class="text-end fw-bold {{ 'text-success' if t.type=='Receita' else 'text-danger' }}">{% if t.type=='Despesa' %}−{% endif %}{{ t.amount|brl }}</td><td class="text-end">{{ t.saldo|brl }}</td></tr>
+{% else %}<tr><td colspan="8" class="text-center text-muted py-4">Nenhum lançamento.</td></tr>{% endfor %}</tbody>
+<tfoot><tr><td colspan="7"><strong>Saldo final realizado (saldo inicial {{ abertura|brl }})</strong></td><td class="text-end"><strong>{{ saldo_final|brl }}</strong></td></tr></tfoot>
+</table></div></div>
+{% endblock %}
