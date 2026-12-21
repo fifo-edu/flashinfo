@@ -1,0 +1,17 @@
+{# Padrão dos relatórios impressos: cabeçalho com a logo e assinaturas do caixa e do supervisor. Só aparece na impressão. #}
+{% macro cabecalho(titulo, referencia) %}
+<header class="rel-cabecalho print-only">
+  <img src="{{url_for('static', filename='img/logo-envios-flash.png', v='flash1')}}" alt="Envios Flash">
+  <div class="rel-empresa"><strong>{{config_empresa.empresa_nome or 'Envios Flash'}}</strong>{% if config_empresa.empresa_cnpj %}<span>CNPJ: {{config_empresa.empresa_cnpj}}</span>{% endif %}{% if config_empresa.empresa_endereco %}<span>{{config_empresa.empresa_endereco}}</span>{% endif %}</div>
+  <div class="rel-titulo"><h2>{{titulo}}</h2><span>{{referencia}}</span></div>
+</header>
+{% endmacro %}
+{% macro assinaturas(caixa, emitido_em) %}
+<footer class="rel-rodape print-only">
+  <div class="rel-assinaturas">
+    <div><span class="rel-linha"></span><strong>Caixa</strong><small>{{caixa or 'Nome:'}}</small></div>
+    <div><span class="rel-linha"></span><strong>Supervisor</strong><small>Nome:</small></div>
+  </div>
+  <p>Emitido em {{emitido_em.strftime('%d/%m/%Y %H:%M')}} por {{usuario_atual.nome if usuario_atual else '—'}}</p>
+</footer>
+{% endmacro %}

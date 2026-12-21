@@ -1,0 +1,55 @@
+{% extends 'base.html' %}{% block body %}
+<div class="page-heading"><div><h1>Notas Sefaz</h1><p>Notas recebidas pelo CNPJ da empresa, baixadas direto da SEFAZ (NF-e) e do Ambiente Nacional (NFS-e) com o certificado A1. Cada nota em que a empresa é tomadora vira uma conta a pagar.</p></div>
+<form method="post" action="{{ url_for('fin_notas_buscar') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><button class="btn btn-brand" {% if not certificado.cadastrado or not empresa.cnpj %}disabled{% endif %}>Buscar notas agora</button></form></div>
+
+<div id="busca-andamento" class="alert alert-info shadow-sm" {% if not job %}hidden{% endif %}>Buscando notas… <span id="busca-passo"></span></div>
+
+<div class="row g-4 mb-4">
+<div class="col-xl-4"><div class="panel h-100"><div class="panel-title">Empresa e certificado A1</div>
+<div class="result-row"><span>CNPJ</span><strong>{{ empresa.cnpj or 'não cadastrado (Configurações)' }}</strong></div>
+<div class="result-row"><span>UF / ambiente</span><strong>{{ uf }} · {{ 'Produção' if ambiente=='producao' else 'Homologação' }}</strong></div>
+<div class="result-row"><span>Certificado</span><strong>{% if certificado.cadastrado %}{{ certificado.arquivo }}{% if certificado.validade %} · até {{ certificado.validade|data_br }}{% if certificado.validade < hoje %} <span class="text-danger">(vencido)</span>{% endif %}{% endif %}{% else %}não cadastrado{% endif %}</strong></div>
+<div class="result-row"><span>Última busca</span><strong>{{ ultima|data_hora_br if ultima else '—' }}</strong></div>
+{% if proxima and proxima > ultima %}<small class="text-muted d-block mt-2">A SEFAZ libera nova consulta de NF-e a partir de {{ proxima[11:16] }} (regra de 1 hora sem novidades).</small>{% endif %}
+{% if usuario_atual.perfil == 'Master' %}<form method="post" action="{{ url_for('fin_certificado') }}" enctype="multipart/form-data" class="row g-2 mt-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+<div class="col-12"><label class="form-label">Arquivo .pfx</label><input type="file" name="arquivo" accept=".pfx,.p12" class="form-control" required></div>
+<div class="col-8"><input type="password" name="senha" class="form-control" placeholder="Senha do certificado" autocomplete="new-password"></div><div class="col-4 d-grid"><button class="btn btn-outline-primary">Salvar</button></div></form>{% endif %}
+</div></div>
+<div class="col-xl-4"><div class="panel h-100"><div class="panel-title">Buscar pela chave de acesso</div>
+<form method="post" action="{{ url_for('fin_notas_por_chave') }}" class="row g-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><div class="col-12"><input name="chave" class="form-control" placeholder="44 dígitos (NF-e) ou 50 (NFS-e)" inputmode="numeric" required></div><div class="col-12"><button class="btn btn-brand" {% if not certificado.cadastrado %}disabled{% endif %}>Buscar nota</button></div></form>
+<hr><div class="panel-title">Importar XML</div>
+<form method="post" action="{{ url_for('fin_notas_importar') }}" enctype="multipart/form-data" class="row g-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><div class="col-12"><input type="file" name="arquivos" accept=".xml" multiple class="form-control" required></div><div class="col-12"><button class="btn btn-outline-primary">Importar</button></div></form>
+</div></div>
+<div class="col-xl-4"><div class="panel h-100"><div class="panel-title">Consulta</div>
+<form method="get" class="row g-2"><div class="col-8"><input name="busca" value="{{ busca }}" class="form-control" placeholder="Emitente, CNPJ ou chave"></div><div class="col-4 d-grid"><button class="btn btn-brand">Buscar</button></div></form>
+<div class="summary-box"><div><span>Notas</span><strong>{{ notas|length }}</strong></div><div><span>Só resumo (sem ciência)</span><strong {% if pendentes %}style="color:#b54708"{% endif %}>{{ pendentes }}</strong></div></div>
+<small class="text-muted d-block mt-2">Enquanto a empresa não dá a Ciência da Operação, a SEFAZ entrega só o resumo da NF-e; o XML completo vem depois.</small>
+</div></div>
+</div>
+
+<form method="post" action="{{ url_for('fin_notas_manifestar') }}" class="panel"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3"><div class="panel-title mb-0 border-0 pb-0 me-auto">Notas recebidas</div>
+<select name="tipo" class="form-select form-select-sm" style="width:auto;min-height:31px"><option value="ciencia">Ciência da Operação</option><option value="confirmacao">Confirmação da Operação</option><option value="desconhecimento">Desconhecimento da Operação</option><option value="nao_realizada">Operação não Realizada</option></select>
+<input name="justificativa" class="form-control form-control-sm" style="width:260px;min-height:31px" placeholder="Justificativa (só Operação não Realizada)">
+<button class="btn btn-sm btn-brand" {% if not certificado.cadastrado %}disabled{% endif %}>Manifestar marcadas</button></div>
+<div class="table-responsive"><table class="table align-middle">
+<thead><tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=chave]').forEach(c=>c.checked=this.checked)"></th><th>Emissão</th><th>Tipo</th><th>Nº</th><th>Emitente</th><th class="text-end">Valor</th><th>Situação</th><th>Conta</th><th></th></tr></thead>
+<tbody>{% for n in notas %}<tr>
+<td>{% if n.tipo=='nfe' %}<input type="checkbox" name="chave" value="{{ n.chave }}">{% endif %}</td>
+<td>{{ n.data_emissao|data_br }}</td><td>{{ 'NF-e' if n.tipo=='nfe' else 'NFS-e' }}</td><td>{{ n.numero or '—' }}</td>
+<td><strong>{{ n.nome_emitente }}</strong><br><small class="text-muted">{{ n.documento_emitente }} · {{ n.chave }}</small></td>
+<td class="text-end fw-bold">{{ n.valor_total|brl }}</td>
+<td><span class="badge {{ 'text-bg-danger' if n.situacao=='cancelada' else 'text-bg-success' }}">{{ n.situacao or '—' }}</span>{% if not n.tem_xml %}<br><small class="text-warning">só resumo{% if n.manifestacao %} · {{ n.manifestacao }}{% endif %}</small>{% endif %}{% if n.transporte %}<br><small class="text-muted">transporte</small>{% endif %}</td>
+<td>{% if n.conta %}<a href="{{ url_for('fin_contas_pagar' if n.conta.type=='Despesa' else 'fin_contas_receber') }}{% if n.conta.status=='Efetivado' %}?visao=baixadas{% endif %}">#{{ n.conta.id }} · {{ n.conta.status }}</a>{% else %}—{% endif %}</td>
+<td>{% if n.tem_xml %}<a class="btn btn-sm btn-outline-dark" href="{{ url_for('fin_nota_xml', nid=n.id) }}">XML</a>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="9" class="text-center text-muted py-4">Nenhuma nota recebida.</td></tr>{% endfor %}</tbody>
+</table></div></form>
+{% if job %}<script>
+(async function acompanhar(){const caixa=document.getElementById('busca-andamento'),passo=document.getElementById('busca-passo');
+  try{const r=await fetch("{{ url_for('fin_notas_busca_status', job=job) }}"),d=await r.json();
+    if(!d.fim){passo.textContent=d.passo||'';setTimeout(acompanhar,3000);return}
+    caixa.className='alert shadow-sm '+(d.erro?'alert-danger':'alert-success');caixa.textContent=d.mensagem;
+    const voltar=document.createElement('a');voltar.href="{{ url_for('fin_notas_sefaz') }}";voltar.className='ms-2';voltar.textContent='Atualizar lista';caixa.appendChild(voltar);
+  }catch(e){setTimeout(acompanhar,5000)}})();
+</script>{% endif %}
+{% endblock %}
