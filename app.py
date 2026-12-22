@@ -1594,6 +1594,18 @@ def cep_conectagov_api(numero):
             "cidade": data.get("cidade") or "", "uf": data.get("uf") or ""}
 
 
+# Niveis (categorias e pacotes) do contrato dos Correios oferecidos em Integracoes.
+NIVEIS_CONTRATO_CORREIOS = [
+    ("Bronze", ["Bronze", "Bronze 1"]),
+    ("Prata", ["Prata", "Prata 1", "Prata 2"]),
+    ("Ouro", ["Ouro", "Ouro 1", "Ouro 2", "Ouro 3", "Ouro 4"]),
+    ("Platinum", ["Platinum", "Platinum 1", "Platinum 2", "Platinum 3"]),
+    ("Diamante", ["Diamante", "Diamante Start 1", "Diamante Start 2",
+                  "Diamante 1", "Diamante 2", "Diamante 3", "Diamante 4"]),
+    ("Infinite", ["Infinite"] + [f"Infinite {n}" for n in range(1, 9)]),
+]
+
+
 def nivel_contrato_token(token):
     try:
         parte = token.split(".")[1]; parte += "=" * (-len(parte) % 4)
@@ -3855,12 +3867,12 @@ def integracoes():
             if acao_correios == "testar_correios":
                 try:
                     token = token_correios()
-                    nivel = str(nivel_contrato_token(token))
-                    if nivel == "Não informado pela API":
-                        nivel = settings().get("correios_nivel_contrato") or nivel  # mantem o nivel escolhido na tela
-                    else:
-                        conn_nivel = db(); conn_nivel.execute("""INSERT INTO configuracoes(chave,valor) VALUES('correios_nivel_contrato',?)
-                            ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor""", (nivel,)); conn_nivel.commit(); conn_nivel.close()
+                    nivel_api = str(nivel_contrato_token(token))
+                    # O nivel escolhido na mao sempre vale; o da API so e usado no modo automatico.
+                    nivel = settings().get("correios_nivel_contrato") or nivel_api
+                    conn_nivel = db(); conn_nivel.execute("""INSERT INTO configuracoes(chave,valor) VALUES('correios_nivel_api',?)
+                        ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor""",
+                        ("" if nivel_api == "Não informado pela API" else nivel_api,)); conn_nivel.commit(); conn_nivel.close()
                     quantidade_adicionais = sincronizar_servicos_adicionais()
                     flash(f"Conexão realizada. Nível do contrato: {nivel}. {quantidade_adicionais} serviços adicionais sincronizados.", "success")
                 except Exception as exc:
@@ -3889,7 +3901,8 @@ def integracoes():
         return redirect(url_for("integracoes"))
     rows = [{**dict(r), "segredo": SEGREDO_CONFIGURADO if r["segredo"] else ""}
             for r in conn.execute("SELECT * FROM integracoes ORDER BY nome").fetchall()]; conn.close()
-    return render_template("integracoes.html", rows=rows, dados=settings_publicas())
+    return render_template("integracoes.html", rows=rows, dados=settings_publicas(),
+                           niveis_correios=NIVEIS_CONTRATO_CORREIOS)
 
 
 @app.route("/exportacao")
