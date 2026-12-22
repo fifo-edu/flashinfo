@@ -125,7 +125,6 @@ templates/              Telas Jinja2
 static/                 CSS e imagens
 data/cepx.sqlite        Base local de CEP (versionada)
 data/tarifas/           Tabelas de preço, enquadramento e prazo (versionadas)
-data/plano_triagem.csv  Plano de triagem de referência
 montar_enquadramento.py Gera data/tarifas/enquadramento.csv
 docs/                   Única pasta publicada no GitHub Pages (página institucional)
 iniciar_sistema.bat     Prepara o .venv e abre o sistema

@@ -185,9 +185,10 @@ if not os.getenv("DB_PATH") and not os.path.exists(DB) and os.path.exists(_DB_AN
         if os.path.exists(_DB_ANTIGO + _sufixo):
             os.replace(_DB_ANTIGO + _sufixo, DB + _sufixo)
 CEPX_DB = os.path.join(BASE_DIR, "data", "cepx.sqlite")
-# Postagens, recepcoes e reversas criadas ate 15/10/2026 (antes desta data) foram testes: continuam no banco
-# (nada e apagado), mas nao aparecem nas telas nem entram em fechamentos e acertos de contas.
-DADOS_VALIDOS_DESDE = datetime.strptime(os.getenv("DADOS_VALIDOS_DESDE", "2026-10-16"), "%Y-%m-%d").date().isoformat()
+# DADOS_VALIDOS_DESDE (AAAA-MM-DD): postagens, recepcoes e reversas criadas antes desta data sao tratadas
+# como testes. Continuam no banco (nada e apagado), mas nao aparecem nas telas nem entram em fechamentos e
+# acertos de contas. Sem a variavel, nenhum registro e escondido.
+DADOS_VALIDOS_DESDE = datetime.strptime(os.getenv("DADOS_VALIDOS_DESDE", "").strip() or "2000-01-01", "%Y-%m-%d").date().isoformat()
 
 
 def sem_testes(coluna="criado_em"):
@@ -5084,14 +5085,14 @@ def resultado():
 
 # Despesas mensais projetadas do Resultado anual (editaveis pelo Master/Administrador na propria tela).
 DESPESAS_PROJETADAS = [
-    ("despesa_salarios", "Salários e encargos (2 atendentes)", 6200.0, True),
-    ("despesa_prolabore", "Pró-labore", 5000.0, True),
-    ("despesa_aluguel", "Aluguel, condomínio e IPTU", 300.0, False),
-    ("despesa_combustivel", "Combustível (levar objetos aos Correios)", 900.0, False),
-    ("despesa_manutencao", "Manutenção da loja e do veículo", 600.0, False),
-    ("despesa_contabilidade", "Contabilidade", 600.0, False),
-    ("despesa_utilidades", "Energia, água, internet e telefone", 700.0, False),
-    ("despesa_extras", "Custos extras (material, tarifas de maquininha e bancárias)", 1200.0, False),
+    ("despesa_salarios", "Salários e encargos", 0.0, True),
+    ("despesa_prolabore", "Pró-labore", 0.0, True),
+    ("despesa_aluguel", "Aluguel, condomínio e IPTU", 0.0, False),
+    ("despesa_combustivel", "Combustível", 0.0, False),
+    ("despesa_manutencao", "Manutenção", 0.0, False),
+    ("despesa_contabilidade", "Contabilidade", 0.0, False),
+    ("despesa_utilidades", "Energia, água, internet e telefone", 0.0, False),
+    ("despesa_extras", "Custos extras (material, tarifas de maquininha e bancárias)", 0.0, False),
 ]
 # Simples Nacional, intermediação de negócios (CNAE 7490-1/04): Anexo III com Fator R >= 28%, senão Anexo V.
 # Faixas da LC 123/2006 (receita bruta em 12 meses, alíquota nominal, parcela a deduzir).
