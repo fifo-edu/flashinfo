@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import csv
 import http.cookiejar
 import html
@@ -272,6 +273,12 @@ def init_db(somente_estrutura=False):
         CREATE TABLE IF NOT EXISTS usuarios(
           id INTEGER PRIMARY KEY, nome TEXT NOT NULL, login TEXT UNIQUE NOT NULL,
           senha_hash TEXT NOT NULL, perfil TEXT NOT NULL, ativo INTEGER DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS acessos_salvos(
+          id INTEGER PRIMARY KEY, aparelho_hash TEXT NOT NULL, usuario_id INTEGER NOT NULL,
+          pin_hash TEXT NOT NULL, senha_ref TEXT NOT NULL, usos INTEGER DEFAULT 0,
+          tentativas INTEGER DEFAULT 0, criado_em TEXT NOT NULL, ultimo_uso_em TEXT,
+          UNIQUE(aparelho_hash, usuario_id)
         );
         CREATE TABLE IF NOT EXISTS lojas(
           id INTEGER PRIMARY KEY, nome TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
@@ -905,7 +912,7 @@ def licenca_valida(conn, loja_id):
 
 @app.after_request
 def impedir_cache_login(response):
-    if request.endpoint == "login":
+    if request.endpoint in {"login", "login_pin"}:
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
     return response
@@ -941,7 +948,7 @@ def bloquear_faturado_vencido():
 
 @app.before_request
 def bloquear_login_simultaneo():
-    if request.endpoint in {"static", "login", None} or not session.get("usuario"):
+    if request.endpoint in {"static", "login", "login_pin", "login_esquecer", None} or not session.get("usuario"):
         return
     usuario = session["usuario"]
     token_sessao = session.get("sessao_token")
@@ -1085,9 +1092,83 @@ def primeiro_acesso():
     return render_template("primeiro_acesso.html")
 
 
+# ----------------- Acessos salvos com PIN -----------------
+# Depois de entrar com a senha, o usuario pode salvar o acesso NESTE navegador com um PIN de 4 a 6
+# digitos. O navegador guarda so um identificador aleatorio (cookie HttpOnly); o banco guarda o hash
+# desse identificador e o hash do PIN, nunca a senha. A lista do login mostra apenas as contas salvas
+# no proprio navegador, das mais usadas para as menos usadas. Cinco PINs errados apagam o acesso
+# salvo, e trocar a senha ou desativar o usuario tambem o invalida.
+COOKIE_APARELHO = "flash_aparelho"
+PIN_TENTATIVAS_MAX = 5
+
+
+def _hash_aparelho(valor):
+    return hashlib.sha256(valor.encode()).hexdigest() if valor else None
+
+
+def acessos_do_aparelho(conn):
+    aparelho = _hash_aparelho(request.cookies.get(COOKIE_APARELHO))
+    if not aparelho:
+        return []
+    return conn.execute("""SELECT a.id, u.nome, u.login FROM acessos_salvos a JOIN usuarios u ON u.id=a.usuario_id
+        WHERE a.aparelho_hash=? AND u.ativo=1 AND a.senha_ref=u.senha_hash
+        ORDER BY a.usos DESC, a.ultimo_uso_em DESC LIMIT 8""", (aparelho,)).fetchall()
+
+
+def render_login(status=200, **extra):
+    conn = db()
+    try:
+        acessos = acessos_do_aparelho(conn)
+    except sqlite3.OperationalError:
+        acessos = []
+    finally:
+        conn.close()
+    extra.setdefault("erro_licenca", False)
+    return render_template("login.html", acessos_salvos=acessos, next_url=destino_interno(request.args.get("next")) or "", **extra), status
+
+
+def _contar_uso_aparelho(conn, user_id):
+    aparelho = _hash_aparelho(request.cookies.get(COOKIE_APARELHO))
+    if aparelho:
+        conn.execute("UPDATE acessos_salvos SET usos=usos+1, ultimo_uso_em=?, tentativas=0 WHERE aparelho_hash=? AND usuario_id=?",
+                     (datetime.now().isoformat(timespec="seconds"), aparelho, user_id))
+
+
+def _concluir_login(conn, user, novo_cookie_aparelho=None):
+    """Abre a sessao (o conn ja foi conferido com licenca valida) e devolve o redirecionamento."""
+    token_sessao = secrets.token_urlsafe(32)
+    conn.execute("UPDATE usuarios SET sessao_token=? WHERE id=?", (token_sessao, user["id"]))
+    conn.commit(); conn.close()
+    session.clear()
+    session["usuario"] = {"id": user["id"], "nome": user["nome"], "login": user["login"], "perfil": user["perfil"], "loja_id": user["loja_id"]}
+    session["sessao_token"] = token_sessao
+    destino_padrao = url_for("expedicao") if user["perfil"] == "Expedidor" else url_for("index")
+    resposta = redirect(destino_interno(request.args.get("next")) or destino_padrao)
+    if novo_cookie_aparelho:
+        resposta.set_cookie(COOKIE_APARELHO, novo_cookie_aparelho, max_age=400 * 24 * 3600, httponly=True,
+                            samesite="Lax", secure=os.getenv("PRODUCAO") == "1")
+    return resposta
+
+
+def _limite_tentativas():
+    """Devolve (tentativas, agora) ou None quando o IP esta bloqueado."""
+    ip = request.remote_addr
+    now = time.time()
+    attempts, lockout = _failed_logins.get(ip, (0, 0))
+    if now < lockout:
+        return None
+    if lockout:
+        attempts = 0
+    return attempts, now
+
+
+def _registrar_falha(attempts, now):
+    attempts += 1
+    _failed_logins[request.remote_addr] = (attempts, now + 300 if attempts >= 5 else 0)
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    erro_licenca = False
     if request.method == "GET":
         # Mantem o token CSRF: sem isso, abrir o login em outra aba invalidava o formulario
         # das abas ja abertas ("The CSRF tokens do not match").
@@ -1098,37 +1179,93 @@ def login():
     if not existe_master():
         return redirect(url_for("primeiro_acesso"))
 
-    ip = request.remote_addr
-    now = time.time()
-    attempts, lockout = _failed_logins.get(ip, (0, 0))
-    if now < lockout:
+    limite = _limite_tentativas()
+    if limite is None:
         flash("Muitas tentativas falhas. Conta bloqueada temporariamente. Tente novamente em 5 minutos.", "danger")
-        return render_template("login.html", erro_licenca=erro_licenca), 429
-    if lockout:
-        attempts = 0
+        return render_login(429)
+    attempts, now = limite
 
     if request.method == "POST":
         conn = db()
         user = conn.execute("SELECT * FROM usuarios WHERE login=? AND ativo=1", (request.form.get("login", "").strip(),)).fetchone()
         if user and check_password_hash(user["senha_hash"], request.form.get("senha", "")):
-            _failed_logins.pop(ip, None)
+            _failed_logins.pop(request.remote_addr, None)
             if not licenca_valida(conn, user["loja_id"]):
-                erro_licenca = True
                 conn.close()
-                return render_template("login.html", erro_licenca=erro_licenca), 403
-            token_sessao = secrets.token_urlsafe(32)
-            conn.execute("UPDATE usuarios SET sessao_token=? WHERE id=?", (token_sessao, user["id"]))
-            conn.commit(); conn.close()
-            session.clear()
-            session["usuario"] = {"id": user["id"], "nome": user["nome"], "login": user["login"], "perfil": user["perfil"], "loja_id": user["loja_id"]}
-            session["sessao_token"] = token_sessao
-            destino_padrao = url_for("expedicao") if user["perfil"] == "Expedidor" else url_for("index")
-            return redirect(destino_interno(request.args.get("next")) or destino_padrao)
+                return render_login(403, erro_licenca=True)
+            novo_cookie = None
+            if request.form.get("salvar_pin"):
+                pin = request.form.get("pin", "").strip()
+                if not re.fullmatch(r"\d{4,6}", pin):
+                    conn.close(); flash("O PIN deve ter de 4 a 6 números.", "danger")
+                    return render_login(400)
+                if pin != request.form.get("pin_confirmacao", "").strip():
+                    conn.close(); flash("Os PINs não conferem.", "danger")
+                    return render_login(400)
+                cookie = request.cookies.get(COOKIE_APARELHO)
+                if not cookie:
+                    cookie = novo_cookie = secrets.token_urlsafe(32)
+                agora = datetime.now().isoformat(timespec="seconds")
+                conn.execute("""INSERT INTO acessos_salvos(aparelho_hash,usuario_id,pin_hash,senha_ref,usos,tentativas,criado_em,ultimo_uso_em)
+                    VALUES(?,?,?,?,1,0,?,?) ON CONFLICT(aparelho_hash,usuario_id) DO UPDATE SET pin_hash=excluded.pin_hash,
+                    senha_ref=excluded.senha_ref, usos=usos+1, tentativas=0, ultimo_uso_em=excluded.ultimo_uso_em""",
+                             (_hash_aparelho(cookie), user["id"], generate_password_hash(pin), user["senha_hash"], agora, agora))
+            else:
+                _contar_uso_aparelho(conn, user["id"])
+            return _concluir_login(conn, user, novo_cookie)
         conn.close()
-        attempts += 1
-        _failed_logins[ip] = (attempts, now + 300 if attempts >= 5 else 0)
+        _registrar_falha(attempts, now)
         flash("Login ou senha inválidos.", "danger")
-    return render_template("login.html", erro_licenca=erro_licenca)
+    return render_login()
+
+
+@app.route("/login/pin", methods=["POST"])
+def login_pin():
+    """Entra numa conta salva neste navegador informando o PIN."""
+    limite = _limite_tentativas()
+    if limite is None:
+        flash("Muitas tentativas falhas. Conta bloqueada temporariamente. Tente novamente em 5 minutos.", "danger")
+        return render_login(429)
+    attempts, now = limite
+    aparelho = _hash_aparelho(request.cookies.get(COOKIE_APARELHO))
+    conn = db()
+    acesso = conn.execute("SELECT * FROM acessos_salvos WHERE id=? AND aparelho_hash=?",
+                          (request.form.get("acesso_id", type=int), aparelho)).fetchone() if aparelho else None
+    user = conn.execute("SELECT * FROM usuarios WHERE id=? AND ativo=1", (acesso["usuario_id"],)).fetchone() if acesso else None
+    if not acesso or not user or acesso["senha_ref"] != user["senha_hash"]:
+        if acesso:
+            conn.execute("DELETE FROM acessos_salvos WHERE id=?", (acesso["id"],)); conn.commit()
+        conn.close()
+        flash("Este acesso salvo não vale mais. Entre com login e senha.", "warning")
+        return render_login(400)
+    if not check_password_hash(acesso["pin_hash"], request.form.get("pin", "").strip()):
+        _registrar_falha(attempts, now)
+        if acesso["tentativas"] + 1 >= PIN_TENTATIVAS_MAX:
+            conn.execute("DELETE FROM acessos_salvos WHERE id=?", (acesso["id"],))
+            flash("PIN errado muitas vezes. O acesso salvo foi removido; entre com login e senha.", "danger")
+        else:
+            conn.execute("UPDATE acessos_salvos SET tentativas=tentativas+1 WHERE id=?", (acesso["id"],))
+            flash("PIN incorreto.", "danger")
+        conn.commit(); conn.close()
+        return render_login(401)
+    _failed_logins.pop(request.remote_addr, None)
+    if not licenca_valida(conn, user["loja_id"]):
+        conn.close()
+        return render_login(403, erro_licenca=True)
+    _contar_uso_aparelho(conn, user["id"])
+    return _concluir_login(conn, user)
+
+
+@app.route("/login/esquecer", methods=["POST"])
+def login_esquecer():
+    """Remove uma conta salva deste navegador."""
+    aparelho = _hash_aparelho(request.cookies.get(COOKIE_APARELHO))
+    if aparelho:
+        conn = db()
+        conn.execute("DELETE FROM acessos_salvos WHERE id=? AND aparelho_hash=?", (request.form.get("acesso_id", type=int), aparelho))
+        conn.commit(); conn.close()
+    flash("Acesso removido deste computador.", "success")
+    return redirect(url_for("login"))
 
 
 @app.route("/trocar-senha", methods=["GET", "POST"])
