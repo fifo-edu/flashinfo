@@ -43,7 +43,7 @@ domínio `@enviosflash`.
 
 **Licenciamento:** o login valida a licença da loja (tabela `licencas`); sem licença
 válida o acesso é bloqueado com HTTP 403. Licenças são geradas em `/painel-master`
-(somente Master), no formato `LDE-XXXXXXXX-XXXXXXXX`.
+(somente Master), no formato `EFL-XXXXXXXX-XXXXXXXX`.
 
 ## Cálculo de frete
 
