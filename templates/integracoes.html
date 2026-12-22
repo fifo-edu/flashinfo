@@ -14,7 +14,15 @@
     <div class="col-md-6"><label class="form-label">Cartão de postagem</label><input class="form-control" name="correios_cartao" value="{{dados.correios_cartao}}"></div>
     <div class="col-md-6"><label class="form-label">Contrato</label><input class="form-control" name="correios_contrato" value="{{dados.correios_contrato}}"></div>
     <div class="col-md-6"><label class="form-label">Diretoria Regional (DR)</label><input class="form-control" name="correios_dr" value="{{dados.correios_dr}}" inputmode="numeric"></div>
-    <div class="col-md-6"><label class="form-label">Nível do contrato</label><select class="form-select" name="correios_nivel_contrato"><option value="">Não informado</option>{% for nivel in ["Bronze", "Prata", "Ouro", "Platinum", "Diamante"] %}<option value="{{nivel}}" {% if dados.correios_nivel_contrato == nivel %}selected{% endif %}>{{nivel}}</option>{% endfor %}</select></div>
+    {% set nivel_atual = dados.correios_nivel_contrato or '' %}{% set ns = namespace(na_lista=not nivel_atual) %}
+    <div class="col-12"><label class="form-label d-block">Nível do contrato</label>
+      <div class="d-flex flex-wrap align-items-center gap-2"><button type="button" class="btn btn-brand" data-bs-toggle="collapse" data-bs-target="#niveis-correios" aria-expanded="false" aria-controls="niveis-correios">Escolher nível</button><span>Selecionado: <strong id="nivel-selecionado">{{nivel_atual or 'Automático (API)'}}</strong></span></div>
+      <style>#niveis-correios .btn-check:checked+.btn{background:#13235a;border-color:#13235a;color:#fff}</style><div id="niveis-correios" class="collapse"><div class="border rounded p-3 mt-2">
+        <div class="mb-3"><input type="radio" class="btn-check" name="correios_nivel_contrato" id="nivel-auto" value="" {% if not nivel_atual %}checked{% endif %}><label class="btn btn-outline-primary btn-sm" for="nivel-auto">Automático (API)</label></div>
+        {% for grupo, niveis in niveis_correios %}<div class="mb-2" role="group" aria-label="{{grupo}}"><div class="small fw-bold mb-1">{{grupo}}</div><div class="d-flex flex-wrap gap-2">{% set g = loop.index %}{% for nivel in niveis %}{% if nivel == nivel_atual %}{% set ns.na_lista = true %}{% endif %}<input type="radio" class="btn-check" name="correios_nivel_contrato" id="nivel-{{g}}-{{loop.index}}" value="{{nivel}}" {% if nivel == nivel_atual %}checked{% endif %}><label class="btn btn-outline-primary btn-sm" for="nivel-{{g}}-{{loop.index}}">{{nivel}}</label>{% endfor %}</div></div>{% endfor %}
+        {% if not ns.na_lista %}<div class="mb-2"><div class="small fw-bold mb-1">Salvo anteriormente</div><input type="radio" class="btn-check" name="correios_nivel_contrato" id="nivel-salvo" value="{{nivel_atual}}" checked><label class="btn btn-outline-primary btn-sm" for="nivel-salvo">{{nivel_atual}}</label></div>{% endif %}
+        <small class="text-muted">Clique no nível e depois em "Salvar Correios". O nível é informativo: os preços seguem o contrato e o cartão de postagem.</small>
+      </div></div></div>
     <div class="col-md-6"><label class="form-label">Código PAC do contrato</label><input class="form-control" name="correios_codigo_pac" value="{{dados.correios_codigo_pac or '03298'}}" maxlength="5" inputmode="numeric" required><small class="text-muted">Padrão atual: 03298. Confirme no cartão/contrato.</small></div>
     <div class="col-md-6"><label class="form-label">Código SEDEX do contrato</label><input class="form-control" name="correios_codigo_sedex" value="{{dados.correios_codigo_sedex or '03220'}}" maxlength="5" inputmode="numeric" required><small class="text-muted">Padrão atual: 03220. Confirme no cartão/contrato.</small></div>
     <div class="col-md-6"><label class="form-label">Código SEDEX 10 do contrato</label><input class="form-control" name="correios_codigo_sedex10" value="{{dados.correios_codigo_sedex10 or '03158'}}" maxlength="5" inputmode="numeric" required></div>
@@ -29,7 +37,7 @@
     <div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-brand" name="acao" value="salvar_correios">Salvar Correios</button><button class="btn btn-outline-primary" name="acao" value="testar_correios">Salvar e testar autenticação</button><button class="btn btn-outline-success" name="acao" value="testar_pac_sedex">Testar PAC, SEDEX, SEDEX 10 e SEDEX 12</button></div>
   </form>
 </div>
-{% if dados.correios_nivel_contrato %}<div class="alert alert-info">Nível do contrato: <strong>{{dados.correios_nivel_contrato}}</strong></div>{% endif %}
+{% if dados.correios_nivel_contrato or dados.correios_nivel_api %}<div class="alert alert-info">Nível do contrato: <strong>{{dados.correios_nivel_contrato or dados.correios_nivel_api}}</strong> ({{'escolhido manualmente' if dados.correios_nivel_contrato else 'informado pela API'}})</div>{% endif %}
 <div id="meios-pagamento" class="panel mb-4"><div class="panel-title">Meios de pagamento</div><p class="text-muted">Cada integração é salva e testada separadamente. O teste apenas autentica as credenciais e não cria cobranças.</p>
   <div class="list-group list-group-flush">
     <div class="list-group-item px-0 py-3"><form method="post" class="row g-3 align-items-end"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/><input type="hidden" name="meio_pagamento" value="PagSeguro"><div class="col-md-2"><h6 class="mb-1">PagSeguro</h6><span class="badge {% if dados.pagseguro_teste_status=='Válida' %}text-bg-success{% elif dados.pagseguro_teste_status=='Falhou' %}text-bg-danger{% else %}text-bg-secondary{% endif %}">{{dados.pagseguro_teste_status or 'Não testada'}}</span></div><div class="col-md-1"><label class="form-check"><input class="form-check-input" type="checkbox" name="ativo" {% if dados.pagseguro_ativo=='1' %}checked{% endif %}> Ativo</label></div><div class="col-md-3"><label class="form-label">E-mail da conta</label><input name="pagseguro_email" class="form-control" value="{{dados.pagseguro_email}}"></div><div class="col-md-3"><label class="form-label">Token</label><input type="password" name="pagseguro_token" class="form-control" placeholder="{% if dados.pagseguro_token %}Configurado — deixe vazio para manter{% endif %}"></div><div class="col-md-3"><button class="btn btn-brand w-100" name="acao" value="testar_salvar_pagamento">Testar e salvar</button></div></form></div>
@@ -62,6 +70,9 @@
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-brand">Confirmar</button></div>
 </form></div></div></div>
 <script>
+document.querySelectorAll('input[name="correios_nivel_contrato"]').forEach(r=>r.addEventListener('change',()=>{
+  document.getElementById('nivel-selecionado').textContent=(r.value||'Automático (API)')+' (falta salvar)';
+}));
 (function(){
   // Toda gravação em Integrações pede a senha do Master antes de enviar o formulário.
   let pendente=null;
