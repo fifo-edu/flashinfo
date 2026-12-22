@@ -24,6 +24,7 @@ from functools import wraps
 from cryptography.fernet import Fernet
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_wtf.csrf import CSRFProtect
+from itsdangerous import BadSignature, URLSafeSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -1085,6 +1086,57 @@ def primeiro_acesso():
     return render_template("primeiro_acesso.html")
 
 
+# Logins que ja entraram neste navegador, para oferecer na tela de entrada. Ficam so num cookie
+# assinado do proprio navegador: guarda login e numero de entradas, nunca a senha (essa fica com
+# o gerenciador de senhas do navegador).
+COOKIE_LOGINS = "logins_usados"
+MAX_LOGINS_USADOS = 6
+
+
+def _assinador_logins():
+    return URLSafeSerializer(app.secret_key, salt="logins-usados")
+
+
+def logins_usados():
+    """Lista de [login, entradas] deste navegador, do mais usado para o menos usado."""
+    try:
+        return _assinador_logins().loads(request.cookies.get(COOKIE_LOGINS, ""))
+    except BadSignature:
+        return []
+
+
+def gravar_logins_usados(resposta, usados):
+    if not usados:
+        resposta.delete_cookie(COOKIE_LOGINS, path=url_for("login"))
+        return resposta
+    resposta.set_cookie(COOKIE_LOGINS, _assinador_logins().dumps(usados), max_age=365 * 24 * 3600,
+                        path=url_for("login"), httponly=True, samesite="Lax",
+                        secure=app.config["SESSION_COOKIE_SECURE"])
+    return resposta
+
+
+def contar_login_usado(resposta, login_usuario):
+    usados = logins_usados()
+    entradas = next((n for nome, n in usados if nome == login_usuario), 0) + 1
+    outros = [item for item in usados if item[0] != login_usuario][:MAX_LOGINS_USADOS - 1]
+    # O login recem-usado vem primeiro e a ordenacao e estavel: no empate, ganha o mais recente.
+    return gravar_logins_usados(resposta, sorted([[login_usuario, entradas]] + outros, key=lambda item: -item[1]))
+
+
+def pagina_login(erro_licenca=False):
+    usados = [nome for nome, _ in logins_usados()]
+    return render_template("login.html", erro_licenca=erro_licenca, logins=usados,
+                           login_inicial=request.form.get("login", "").strip() or (usados[0] if usados else ""))
+
+
+@app.route("/login/esquecer", methods=["POST"])
+def esquecer_login():
+    """Tira um login da lista oferecida neste navegador. Nao mexe no cadastro do usuario."""
+    alvo = request.form.get("login", "")
+    resposta = redirect(url_for("login", next=destino_interno(request.args.get("next"))))
+    return gravar_logins_usados(resposta, [item for item in logins_usados() if item[0] != alvo])
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     erro_licenca = False
@@ -1103,7 +1155,7 @@ def login():
     attempts, lockout = _failed_logins.get(ip, (0, 0))
     if now < lockout:
         flash("Muitas tentativas falhas. Conta bloqueada temporariamente. Tente novamente em 5 minutos.", "danger")
-        return render_template("login.html", erro_licenca=erro_licenca), 429
+        return pagina_login(erro_licenca), 429
     if lockout:
         attempts = 0
 
@@ -1115,7 +1167,7 @@ def login():
             if not licenca_valida(conn, user["loja_id"]):
                 erro_licenca = True
                 conn.close()
-                return render_template("login.html", erro_licenca=erro_licenca), 403
+                return pagina_login(erro_licenca), 403
             token_sessao = secrets.token_urlsafe(32)
             conn.execute("UPDATE usuarios SET sessao_token=? WHERE id=?", (token_sessao, user["id"]))
             conn.commit(); conn.close()
@@ -1123,12 +1175,13 @@ def login():
             session["usuario"] = {"id": user["id"], "nome": user["nome"], "login": user["login"], "perfil": user["perfil"], "loja_id": user["loja_id"]}
             session["sessao_token"] = token_sessao
             destino_padrao = url_for("expedicao") if user["perfil"] == "Expedidor" else url_for("index")
-            return redirect(destino_interno(request.args.get("next")) or destino_padrao)
+            destino = destino_interno(request.args.get("next")) or destino_padrao
+            return contar_login_usado(redirect(destino), user["login"])
         conn.close()
         attempts += 1
         _failed_logins[ip] = (attempts, now + 300 if attempts >= 5 else 0)
         flash("Login ou senha inválidos.", "danger")
-    return render_template("login.html", erro_licenca=erro_licenca)
+    return pagina_login(erro_licenca)
 
 
 @app.route("/trocar-senha", methods=["GET", "POST"])
